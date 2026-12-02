@@ -88,3 +88,6 @@ db.sqlite3
 OpenStaticAnalyzer*
 
 .DS_Store
+
+# Local compose overrides
+.env

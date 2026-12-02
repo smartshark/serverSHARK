@@ -1,4 +1,11 @@
-# 2.0.2 (in progress)
+# 3.0.0
+- modernize SLURM support in HPCConnector (configurable binaries, --cpus-per-task, --mem, --gres, --constraint, --time, --chdir, sacct --parsable2)
+- add per-execution SLURM resource fields (time_limit, mem, gres, constraint) and fix UI queue assignment
+- replace Paramiko/SSHTunnelForwarder with OpenSSH (ssh/scp) supporting Kerberos/GSSAPI ticket forwarding
+- check command exit codes instead of stderr in HPCConnector.execute_command
+- fix GitHub plugin download directory creation and podman-compose build/env configuration
+
+# 2.0.2
 - add search field for name and mongo_id to projects in admin.py
 - upgrade django to 1.11.20
 - add commit verification command (thanks Benjamin!)

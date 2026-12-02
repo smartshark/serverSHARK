@@ -14,7 +14,6 @@ from server.settings import HPC
 from smartshark.utils.connector import BaseConnector
 from smartshark.datacollection.pluginmanagementinterface import PluginManagementInterface
 from smartshark.models import Job
-from smartshark.scp import SCPClient
 from smartshark.shellhandler import ShellHandler
 
 logger = logging.getLogger('hpcconnector')
@@ -162,7 +161,7 @@ class HPCConnector(PluginManagementInterface, BaseConnector):
 
             jobs = Job.objects.filter(plugin_execution=plugin_execution).all()
             plugin_execution_output_path = os.path.join(self.log_path, str(plugin_execution.id))
-            self.execute_command('mkdir %s' % plugin_execution_output_path, ignore_errors=True)
+            self.execute_command('mkdir -p %s' % plugin_execution_output_path)
 
             for job in jobs:
                 commands.append(self.generate_bsub_command(plugin_command, job, plugin_execution_output_path))
@@ -247,40 +246,24 @@ class HPCConnector(PluginManagementInterface, BaseConnector):
     def _get_output_log_ssh(self, job):
         with ShellHandler(self.host, self.username, self.password, self.port, self.tunnel_host,
                           self.tunnel_username, self.tunnel_password, self.tunnel_port, self.use_tunnel, 10021, self.ssh_key_path) as handler:
-            sftp_client = handler.get_ssh_client().open_sftp()
             plugin_execution_output_path = os.path.join(self.log_path, str(job.plugin_execution.id))
             try:
-                remote_file = sftp_client.open(os.path.join(plugin_execution_output_path, str(job.id) + '_out.txt'))
+                lines = handler.read_file(os.path.join(plugin_execution_output_path, str(job.id) + '_out.txt'))
             except FileNotFoundError:
                 return ['File Not Found']
 
-            output = []
-            try:
-                for line in remote_file:
-                    output.append(line.strip())
-            finally:
-                remote_file.close()
-
-        return output
+            return [line.strip() for line in lines]
 
     def _get_error_log_ssh(self, job):
         with ShellHandler(self.host, self.username, self.password, self.port, self.tunnel_host,
                           self.tunnel_username, self.tunnel_password, self.tunnel_port, self.use_tunnel, 10022, self.ssh_key_path) as handler:
-            sftp_client = handler.get_ssh_client().open_sftp()
             plugin_execution_output_path = os.path.join(self.log_path, str(job.plugin_execution.id))
             try:
-                remote_file = sftp_client.open(os.path.join(plugin_execution_output_path, str(job.id) + '_err.txt'))
+                lines = handler.read_file(os.path.join(plugin_execution_output_path, str(job.id) + '_err.txt'))
             except FileNotFoundError:
                 return ['File Not Found']
 
-            output = []
-            try:
-                for line in remote_file:
-                    output.append(line.strip())
-            finally:
-                remote_file.close()
-
-        return output
+            return [line.strip() for line in lines]
 
     def get_job_stati(self, jobs):
         """Use slurms sacct to fetch the job status for the given list of jobs.
@@ -408,10 +391,7 @@ class HPCConnector(PluginManagementInterface, BaseConnector):
     def copy_plugin(self, plugin):
         with ShellHandler(self.host, self.username, self.password, self.port, self.tunnel_host,
                           self.tunnel_username, self.tunnel_password, self.tunnel_port, self.use_tunnel, 10023, self.ssh_key_path) as handler:
-            scp = SCPClient(handler.get_ssh_client().get_transport())
-
-            # Copy plugin
-            scp.put(plugin.get_full_path_to_archive(), remote_path=b'~')
+            handler.put_file(plugin.get_full_path_to_archive(), f'~/{plugin.get_name_of_archive()}')
 
         try:
             self.delete_plugin(plugin)
@@ -419,7 +399,7 @@ class HPCConnector(PluginManagementInterface, BaseConnector):
             pass
 
         # Untar plugin
-        self.execute_command('mkdir %s/%s' % (self.plugin_path, str(plugin)))
+        self.execute_command('mkdir -p %s/%s' % (self.plugin_path, str(plugin)))
         self.execute_command('tar -C %s/%s -xvf %s' % (self.plugin_path, str(plugin), plugin.get_name_of_archive()))
 
         # Delete tar
@@ -428,10 +408,7 @@ class HPCConnector(PluginManagementInterface, BaseConnector):
     def copy_project_tar(self):
         with ShellHandler(self.host, self.username, self.password, self.port, self.tunnel_host,
                           self.tunnel_username, self.tunnel_password, self.tunnel_port, self.use_tunnel, 10023, self.ssh_key_path) as handler:
-            scp = SCPClient(handler.get_ssh_client().get_transport())
-
-            # Copy plugin
-            scp.put('tmp.tar.gz', remote_path=b'~')
+            handler.put_file('tmp.tar.gz', '~/tmp.tar.gz')
 
         # Untar plugin
         self.execute_command('mkdir -p %s' % self.project_path)
@@ -466,12 +443,10 @@ class HPCConnector(PluginManagementInterface, BaseConnector):
 
         with ShellHandler(self.host, self.username, self.password, self.port, self.tunnel_host,
                           self.tunnel_username, self.tunnel_password, self.tunnel_port, self.use_tunnel, 10024, self.ssh_key_path) as handler:
-            (stdout, stderr) = handler.execute(command)
+            (stdout, stderr) = handler.execute(command, check=not ignore_errors)
 
             logger.debug('Output: %s' % ' '.join(stdout))
             logger.debug('ErrorOut: %s' % ' '.join(stderr))
-            if stderr and not ignore_errors:
-                raise Exception('Error in executing command %s! Error: %s.' % (command, ','.join(stderr)))
 
         return stdout
 
@@ -487,11 +462,12 @@ class HPCConnector(PluginManagementInterface, BaseConnector):
                 shell_file.write("%s\n" % line)
             shell_file.write("rm -rf %s\n" % path_to_remote_sh_file)
 
+        self.execute_command('mkdir -p %s' % self.project_path)
+
         # Copy Shell file with jobs to execute
         with ShellHandler(self.host, self.username, self.password, self.port, self.tunnel_host,
                           self.tunnel_username, self.tunnel_password, self.tunnel_port, self.use_tunnel, 10025, self.ssh_key_path) as handler:
-            scp = SCPClient(handler.get_ssh_client().get_transport())
-            scp.put(path_to_sh_file, remote_path=b'%s' % str.encode(path_to_remote_sh_file))
+            handler.put_file(path_to_sh_file, path_to_remote_sh_file)
 
         # Delete local file
         subprocess.run(['rm', '-rf', path_to_sh_file])

@@ -373,6 +373,7 @@ def installgithub(request):
 
                     tarBall = data["assets"][0]
                     filename = 'media/uploads/plugins/' + data["node_id"] +'.tar.gz'
+                    os.makedirs(os.path.dirname(filename), exist_ok=True)
                     urllib.request.urlretrieve(tarBall["browser_download_url"],filename)
                     try:
                         plugin = Plugin()
