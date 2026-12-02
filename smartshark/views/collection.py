@@ -218,6 +218,10 @@ def start_collection(request):
             repository_url = form.cleaned_data.get('repository_url', None)
             job_queue = form.cleaned_data.get("queue", None)
             cores_per_job = form.cleaned_data.get("cores_per_job", None)
+            time_limit = form.cleaned_data.get("time_limit", None)
+            mem = form.cleaned_data.get("mem", None)
+            gres = form.cleaned_data.get("gres", None)
+            constraint = form.cleaned_data.get("constraint", None)
 
             sorted_plugins = order_plugins(plugins)
 
@@ -233,9 +237,13 @@ def start_collection(request):
                     plugin_execution.execution_type = execution_type
                     plugin_execution.revisions = revisions
 
-                # Set the job queue and cores_per_job
-                plugin_execution.job_queue = job_queue
+                # Set SLURM / HPC execution parameters
+                plugin_execution.queue = job_queue
                 plugin_execution.cores_per_job = cores_per_job
+                plugin_execution.time_limit = time_limit
+                plugin_execution.mem = mem
+                plugin_execution.gres = gres
+                plugin_execution.constraint = constraint
 
                 plugin_execution.save()
                 plugin_executions.append(plugin_execution)

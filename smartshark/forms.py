@@ -89,6 +89,18 @@ def get_form(plugins, post, type, project=None, initial_revisions=None, initial_
             plugin_fields['cores_per_job'] = forms.IntegerField(label='Cores per job (HPC only)', initial=cores_per_job, required=False)
             added_fields.append('cores_per_job')
 
+            plugin_fields['time_limit'] = forms.CharField(label='Time limit (SLURM)', initial=interface.default_time_limit(), required=False)
+            added_fields.append('time_limit')
+
+            plugin_fields['mem'] = forms.CharField(label='Memory (SLURM)', initial=interface.default_mem(), required=False)
+            added_fields.append('mem')
+
+            plugin_fields['gres'] = forms.CharField(label='GRES (SLURM, e.g. gpu:1)', initial=interface.default_gres(), required=False)
+            added_fields.append('gres')
+
+            plugin_fields['constraint'] = forms.CharField(label='Constraint (SLURM)', initial=interface.default_constraint(), required=False)
+            added_fields.append('constraint')
+
         created_fieldsets.append(['Basis Configuration', {'fields': added_fields}])
         # Create lists for the fieldsets and a list for the fields of the form
         for plugin in plugins:

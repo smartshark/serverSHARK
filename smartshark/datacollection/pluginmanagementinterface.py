@@ -51,6 +51,18 @@ class PluginManagementInterface(metaclass=abc.ABCMeta):
     def default_queue(self):
         return
 
+    def default_time_limit(self):
+        return ''
+
+    def default_mem(self):
+        return ''
+
+    def default_gres(self):
+        return ''
+
+    def default_constraint(self):
+        return ''
+
     @staticmethod
     def find_correct_plugin_manager():
         plugin_files = [x[:-3] for x in os.listdir(os.path.dirname(os.path.realpath(__file__))) if x.endswith(".py")]

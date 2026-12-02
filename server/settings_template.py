@@ -34,7 +34,14 @@ HPC = {
     'ssh_key_path': '',
     'cores_per_job': 4,
     'local_log_path': '',
-    'hosts_per_job': 1
+    'hosts_per_job': 1,
+    'sbatch_bin': 'sbatch',
+    'sacct_bin': 'sacct',
+    'time_limit': '2-00:00:00',
+    'mem': '',
+    'gres': '',
+    'constraint': '',
+    'chdir': '/tmp',
 }
 
 AZURE = {

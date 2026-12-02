@@ -1,5 +1,6 @@
 import os
 import re
+import shlex
 import string
 import subprocess
 import threading
@@ -72,6 +73,13 @@ class HPCConnector(PluginManagementInterface, BaseConnector):
         self.cores_per_job = HPC['cores_per_job']
         self.local_log_path = HPC['local_log_path']
         self.ssh_key_path = HPC['ssh_key_path']
+        self.sbatch_bin = HPC['sbatch_bin']
+        self.sacct_bin = HPC['sacct_bin']
+        self.time_limit = HPC['time_limit']
+        self.mem = HPC['mem']
+        self.gres = HPC['gres']
+        self.constraint = HPC['constraint']
+        self.chdir = HPC['chdir']
 
     @property
     def identifier(self):
@@ -83,31 +91,49 @@ class HPCConnector(PluginManagementInterface, BaseConnector):
     def default_cores_per_job(self):
         return self.cores_per_job
 
+    def default_time_limit(self):
+        return self.time_limit
+
+    def default_mem(self):
+        return self.mem
+
+    def default_gres(self):
+        return self.gres
+
+    def default_constraint(self):
+        return self.constraint
+
     def generate_bsub_command(self, plugin_command, job, plugin_execution_output_path):
         output_path = os.path.join(plugin_execution_output_path, str(job.id) + '_out.txt')
         error_path = os.path.join(plugin_execution_output_path, str(job.id) + '_err.txt')
 
-        cores_per_job = self.cores_per_job
-        queue = self.queue
+        cores_per_job = job.plugin_execution.cores_per_job or self.cores_per_job
+        queue = job.plugin_execution.queue or self.queue
+        time_limit = job.plugin_execution.time_limit or self.time_limit
+        mem = job.plugin_execution.mem or self.mem
+        gres = job.plugin_execution.gres or self.gres
+        constraint = job.plugin_execution.constraint or self.constraint
 
-        # plugin execution may want to override some settings
-        if job.plugin_execution.cores_per_job:
-            cores_per_job = job.plugin_execution.cores_per_job
-        if job.plugin_execution.queue:
-            queue = job.plugin_execution.queue
+        sbatch_parts = [
+            self.sbatch_bin,
+            f'--cpus-per-task={cores_per_job}',
+            f'--time={shlex.quote(str(time_limit))}',
+            f'--partition={shlex.quote(str(queue))}',
+            f'--output={shlex.quote(output_path)}',
+            f'--error={shlex.quote(error_path)}',
+            f'--nodes={self.hosts_per_job}',
+            f'--job-name={shlex.quote(str(job.id))}',
+        ]
+        if self.chdir:
+            sbatch_parts.append(f'--chdir={shlex.quote(str(self.chdir))}')
+        if mem:
+            sbatch_parts.append(f'--mem={shlex.quote(str(mem))}')
+        if gres:
+            sbatch_parts.append(f'--gres={shlex.quote(str(gres))}')
+        if constraint:
+            sbatch_parts.append(f'--constraint={shlex.quote(str(constraint))}')
 
-        # bsub_command = 'bsub -n %s -W 48:00 -q %s -o %s -e %s -J "%s" ' % (cores_per_job, queue, output_path, error_path, job.id)
-        bsub_command = '/opt/slurm/bin/sbatch -n %s -t 2-00:00:00 -p %s -o %s -e %s -N %s -J "%s" ' % (cores_per_job, queue, output_path, error_path, self.hosts_per_job, job.id)
-
-        # required jobs no longer used
-        # req_jobs = job.requires.all()
-        # if req_jobs:
-        #     bsub_command += "-w '"
-        #     for req_job in req_jobs:
-        #         bsub_command += 'ended("%s") && ' % str(req_job.id)
-
-        #     bsub_command = bsub_command[:-4]
-        #     bsub_command += "' "
+        bsub_command = ' '.join(sbatch_parts) + ' '
 
         command = string.Template(plugin_command).safe_substitute({
             'path': os.path.join(self.project_path, job.plugin_execution.project.name),
@@ -173,7 +199,7 @@ class HPCConnector(PluginManagementInterface, BaseConnector):
         else:
             # If there is a plugin that needs the repository folder and it is not existent,
             # we need to get it from the gridfs
-            if found_plugin_execution is not None and not os.path.isdir(project_folder.replace('/usr/users/', '/mnt/')):
+            if found_plugin_execution is not None and not os.path.isdir(project_folder):
                 logger.info('local project {} does not exist, fetching project from gridfs'.format(project_folder))
                 repository = VCSSystem.objects.get(url=found_plugin_execution.repository_url).repository_file
 
@@ -267,21 +293,21 @@ class HPCConnector(PluginManagementInterface, BaseConnector):
         # 1. create job id batches
         for start in range(0, len(job_ids), 3000):
             chunk = job_ids[start:start + 3000]
-            command = '/opt/slurm/bin/sacct -S 2019-01-01 --name {} --format="JobName,State"'.format(','.join(chunk))
+            command = f'{self.sacct_bin} --noheader --parsable2 -S 2019-01-01 --name {",".join(chunk)} --format="JobName,State"'
             stdout = self.execute_command(command)
 
             states = {}
-            for line in stdout[1:]:
-                m = list(re.findall(r'\S+', line))  # split on any number of consecutive whitespaces
-                if len(m) == 2:
-                    states[m[0]] = m[1]
+            for line in stdout:
+                parts = line.strip().split('|', 1)
+                if len(parts) == 2:
+                    states[parts[0]] = parts[1]
 
             for jid in chunk:
-                if jid not in states.keys():
+                if jid not in states:
                     results.append('WAIT')
                 elif states[jid].lower() == 'completed':
                     results.append('DONE')
-                elif states[jid].lower() in ['pending', 'running', 'requeued', 'resizing', 'suspended']:
+                elif states[jid].lower() in ['pending', 'running', 'requeued', 'resizing', 'suspended', 'completing', 'configuring', 'stage_out']:
                     results.append('WAIT')
                 else:
                     results.append('EXIT')
@@ -452,6 +478,7 @@ class HPCConnector(PluginManagementInterface, BaseConnector):
     def send_and_execute_file(self, commands, blocking):
         generated_uuid = str(uuid.uuid4())
         path_to_sh_file = os.path.join(os.path.dirname(__file__), 'temp', generated_uuid + '.sh')
+        os.makedirs(os.path.dirname(path_to_sh_file), exist_ok=True)
         path_to_remote_sh_file = os.path.join(self.project_path, generated_uuid + '.sh')
         with open(path_to_sh_file, 'w') as shell_file:
             shell_file.write("#!/bin/sh\n")

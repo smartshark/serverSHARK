@@ -292,6 +292,10 @@ class PluginExecution(models.Model):
     revisions = models.TextField(null=True, blank=True)
     queue = models.TextField(null=True, blank=True)
     cores_per_job = models.IntegerField(default=1)
+    time_limit = models.CharField(max_length=32, null=True, blank=True)
+    mem = models.CharField(max_length=32, null=True, blank=True)
+    gres = models.CharField(max_length=64, null=True, blank=True)
+    constraint = models.CharField(max_length=128, null=True, blank=True)
     status = models.CharField(max_length=8, choices=STATUS_CHOICES, default='WAIT')
 
     submitted_at = models.DateTimeField(auto_now_add=True)
