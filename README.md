@@ -1,5 +1,35 @@
 # serverSHARK
 
+## Container & SLURM Setup (Podman Compose)
+
+1. **Configure ports (optional):** Create `.env` if the default ports (`8000`, `27017`, `6379`) are in use:
+   ```env
+   WEB_PORT=8001
+   MONGO_PORT=27118
+   REDIS_PORT=6380
+   ```
+2. **Create `server/settings.py`:**
+   ```shell
+   cp server/settings_template.py server/settings.py
+   ```
+   Update:
+   - `DATABASES['default']`: Use `django.db.backends.sqlite3` (or your MySQL instance).
+   - `DATABASES['mongodb']`: Set `HOST` and `PORT` to an address reachable from SLURM compute nodes (not `localhost` or `mongodb`).
+   - `HPC`: Set `username`, `host`, `queue`, `root_path`, `log_path`, and SLURM defaults (`sbatch_bin`, `sacct_bin`, `time_limit`, `mem`, `gres`, `constraint`, `chdir`). Leave `ssh_key_path` empty when using Kerberos.
+3. **Start the stack and initialize Django:**
+   ```shell
+   podman compose -f podman-compose.yaml up -d --build
+   podman exec -it servershark python manage.py migrate
+   podman exec -it servershark python manage.py createsuperuser
+   ```
+4. **Authenticate to SLURM (Kerberos):**
+   ```shell
+   podman exec -it servershark kinit -f <user>@FIM.UNI-PASSAU.DE
+   ```
+5. **Open `/admin`** (e.g. `http://localhost:8001/admin`) to upload/install plugins and start collections.
+
+---
+
 ## local deployment for plugin development / debugging
 A Vagrantfile is provided which installs a Virtualbox VM with the current serverSHARK.
 
