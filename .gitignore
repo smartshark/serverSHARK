@@ -91,3 +91,5 @@ OpenStaticAnalyzer*
 
 # Local compose overrides
 .env
+krb5_password*
+*.keytab

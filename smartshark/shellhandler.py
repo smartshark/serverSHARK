@@ -59,7 +59,22 @@ class ShellHandler:
             opts.extend(["-J", jump])
         return opts
 
+    def _ensure_kerberos_ticket(self):
+        if self.key_path:
+            return
+        res = subprocess.run(
+            ["klist", "-s"],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        if res.returncode != 0:
+            raise RuntimeError(
+                "No valid Kerberos ticket found (klist -s failed). "
+                "Ensure kinit-renewer is running or run 'kinit -f <principal>'."
+            )
+
     def execute(self, cmd, check=False):
+        self._ensure_kerberos_ticket()
         proc = subprocess.run(
             ["ssh", *self._base_opts("-p"), self._target(), cmd],
             stdout=subprocess.PIPE,
@@ -77,6 +92,7 @@ class ShellHandler:
         return stdout, stderr
 
     def put_file(self, local_path, remote_path):
+        self._ensure_kerberos_ticket()
         subprocess.run(
             ["scp", *self._base_opts("-P"), local_path, f"{self._target()}:{remote_path}"],
             check=True,
@@ -86,6 +102,7 @@ class ShellHandler:
         )
 
     def read_file(self, remote_path):
+        self._ensure_kerberos_ticket()
         proc = subprocess.run(
             ["ssh", *self._base_opts("-p"), self._target(), f"cat {shlex.quote(remote_path)}"],
             stdout=subprocess.PIPE,

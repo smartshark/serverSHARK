@@ -23,9 +23,23 @@
    podman exec -it servershark python manage.py createsuperuser
    ```
 4. **Authenticate to SLURM (Kerberos):**
-   ```shell
-   podman exec -it servershark kinit -f <user>@FIM.UNI-PASSAU.DE
-   ```
+   - **Development (manual):**
+     ```shell
+     podman exec -it servershark kinit -f <user>@FIM.UNI-PASSAU.DE
+     ```
+   - **Production (automated `kinit-renewer` sidecar):**
+     Create the Podman secret directly from stdin (no file on disk):
+     ```shell
+     read -rs pw && printf '%s\n' "$pw" | podman secret create krb5_password - && unset pw
+     ```
+     Set `KRB5_PRINCIPAL` in `.env` and start with the production override:
+     ```env
+     KRB5_PRINCIPAL=<service_user>@FIM.UNI-PASSAU.DE
+     ```
+     ```shell
+     podman compose -f podman-compose.yaml -f podman-compose.prod.yaml up -d --build
+     ```
+     `kinit-renewer` reads the Podman secret at `/run/secrets/krb5_password` (isolated from `servershark`), renews the TGT via `kinit -R`, and only re-reads the secret when the renewable window expires. To rotate the password, run `podman secret rm krb5_password`, recreate it, and restart `kinit-renewer`.
 5. **Open `/admin`** (e.g. `http://localhost:8001/admin`) to upload/install plugins and start collections.
 
 ---

@@ -16,12 +16,13 @@ services:
       - DATABASE_HOST=mongodb
       - DJANGO_SETTINGS_MODULE=server.settings
       - REDIS_URL=redis://redis:6379/0
-      - KRB5CCNAME=FILE:/tmp/krb5cc
+      - KRB5CCNAME=FILE:/run/krb5cc/krb5cc
     depends_on:
       - mongodb
       - redis
     volumes:
       - .:/app
+      - krb5cc:/run/krb5cc
       - ${HOME}/.ssh:/root/.ssh:z
 
   redis:
@@ -31,3 +32,4 @@ services:
 
 volumes:
   mongodb_data:
+  krb5cc:

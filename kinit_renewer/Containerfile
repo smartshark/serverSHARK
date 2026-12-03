@@ -1,0 +1,12 @@
+FROM debian:bookworm-slim
+
+RUN apt-get update && \
+    DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+    krb5-user \
+    python3 \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /app
+COPY renewer.py /app/renewer.py
+
+ENTRYPOINT ["python3", "-u", "/app/renewer.py"]
