@@ -22,12 +22,18 @@
    podman exec -it servershark python manage.py migrate
    podman exec -it servershark python manage.py createsuperuser
    ```
-4. **Authenticate to SLURM (Kerberos):**
-   - **Development (manual):**
+4. **Authenticate to SLURM:**
+   - **SSH Public Key (recommended for service accounts with key auth):**
+     Store the service account's private key as a Podman secret (or `0400` host file mounted read-only, instead of mounting personal `${HOME}/.ssh` in production):
+     ```shell
+     podman secret create ssh_key /path/to/service_id_ed25519
+     ```
+     Mount it into `web` (e.g. `/run/secrets/ssh_key`) and set `HPC['ssh_key_path'] = '/run/secrets/ssh_key'` in `server/settings.py`. When `ssh_key_path` is set, `ShellHandler` uses `-i <ssh_key_path>` and skips Kerberos ticket checks (no `kinit-renewer` needed).
+   - **Kerberos — Development (manual):**
      ```shell
      podman exec -it servershark kinit -f <user>@FIM.UNI-PASSAU.DE
      ```
-   - **Production (automated `kinit-renewer` sidecar):**
+   - **Kerberos — Automated (`kinit-renewer` sidecar):**
      Create the Podman secret directly from stdin (no file on disk):
      ```shell
      read -rs pw && printf '%s\n' "$pw" | podman secret create krb5_password - && unset pw
