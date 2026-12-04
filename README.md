@@ -111,6 +111,32 @@ This sends a message to the worker which then extracts and installs the plugin. 
 
 The plugins have dependencies on each other, e.g., the coastSHARK collects AST node counts but it relies on the vcsSHARK because the vcsSHARK loads all repository information into the database.
 
+### Plugin `info.json` SLURM & Argument Defaults
+
+Plugins can optionally declare default SLURM resources and default argument values in their `info.json`:
+
+- **Optional `"slurm"` object:** Pre-fills per-plugin SLURM fields in the execution form and remote API. Any omitted keys fall back to `HPC` in `server/settings.py`, and all values can be overridden per execution.
+  - `queue` (string, e.g. `"short"` or `"gpu"`)
+  - `cores_per_job` (positive integer, e.g. `2`)
+  - `time_limit` (string, e.g. `"04:00:00"`)
+  - `mem` (string, e.g. `"32G"`)
+  - `gres` (string, e.g. `"gpu:1"`)
+  - `constraint` (string, e.g. `"nvidiagpu&gpumem.24gib"`)
+- **Optional `"default"` on `"arguments"` entries:** Scalar value (`string`, `number`, or `boolean`) used to pre-fill optional execution arguments in the UI form (for example, `"default": "Cloudflare/clef-flash"` on `clef_model`).
+
+Example snippet in `info.json`:
+
+```json
+"slurm": {
+    "queue": "gpu",
+    "cores_per_job": 2,
+    "time_limit": "04:00:00",
+    "mem": "32G",
+    "gres": "gpu:1",
+    "constraint": "nvidiagpu&gpumem.24gib"
+}
+```
+
 
 ### Creating Projects
 
