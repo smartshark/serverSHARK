@@ -96,6 +96,13 @@ class Plugin(models.Model):
     active = models.BooleanField(default=False)
     installed = models.BooleanField(default=False)
 
+    default_queue = models.CharField(max_length=128, null=True, blank=True)
+    default_cores_per_job = models.IntegerField(null=True, blank=True)
+    default_time_limit = models.CharField(max_length=32, null=True, blank=True)
+    default_mem = models.CharField(max_length=32, null=True, blank=True)
+    default_gres = models.CharField(max_length=64, null=True, blank=True)
+    default_constraint = models.CharField(max_length=128, null=True, blank=True)
+
     class Meta:
         unique_together = ('name', 'version',)
         permissions = (
@@ -198,6 +205,17 @@ class Plugin(models.Model):
         info_file = plugin_handler.get_info()
         return [in_info_file_specified for in_info_file_specified in info_file['requires']]
 
+    def get_slurm_defaults(self, interface):
+        """Return effective SLURM defaults for this plugin, falling back to connector defaults."""
+        return {
+            'queue': self.default_queue if self.default_queue not in (None, '') else interface.default_queue(),
+            'cores_per_job': self.default_cores_per_job if self.default_cores_per_job is not None else interface.default_cores_per_job(),
+            'time_limit': self.default_time_limit if self.default_time_limit not in (None, '') else interface.default_time_limit(),
+            'mem': self.default_mem if self.default_mem not in (None, '') else interface.default_mem(),
+            'gres': self.default_gres if self.default_gres not in (None, '') else interface.default_gres(),
+            'constraint': self.default_constraint if self.default_constraint not in (None, '') else interface.default_constraint(),
+        }
+
     def load_from_json(self, archive):
         self.load_with_information_handler(PluginInformationHandler(archive), archive)
 
@@ -211,6 +229,14 @@ class Plugin(models.Model):
         self.description = info_json['description']
         self.linux_libraries = ','.join(info_json['linux_libraries'])
         self.archive = archive
+
+        slurm_defaults = plugin_handler.get_slurm_defaults()
+        self.default_queue = slurm_defaults.get('queue')
+        self.default_cores_per_job = slurm_defaults.get('cores_per_job')
+        self.default_time_limit = slurm_defaults.get('time_limit')
+        self.default_mem = slurm_defaults.get('mem')
+        self.default_gres = slurm_defaults.get('gres')
+        self.default_constraint = slurm_defaults.get('constraint')
 
         # Save the schema of the plugin in the mongodb
         handler.add_schema(schema_json, self)
@@ -265,6 +291,7 @@ class Argument(models.Model):
     type = models.CharField(max_length=7, choices=TYPE_CHOICES)
     plugin = models.ForeignKey(Plugin, on_delete=models.CASCADE)
     install_value = models.CharField(max_length=300, default=None, null=True, blank=True)
+    default_value = models.CharField(max_length=300, default=None, null=True, blank=True)
 
     def __str__(self):
         return self.name

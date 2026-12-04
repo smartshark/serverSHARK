@@ -10,6 +10,7 @@ class PluginInformationHandler(object):
     info_file_created_collection_required_fields = ['name', 'shard_key']
     info_file_requires_required_fields = ['name', 'operator', 'version']
     info_file_argument_required_fields = ['name', 'required', 'position', 'type', 'description']
+    info_file_slurm_allowed_fields = {'queue', 'cores_per_job', 'time_limit', 'mem', 'gres', 'constraint'}
 
     error_messages = {
         'tar_file': "Invalid tar file.",
@@ -62,6 +63,9 @@ class PluginInformationHandler(object):
     def get_info(self):
         return self.info_json
 
+    def get_slurm_defaults(self):
+        return self.info_json.get('slurm') or {}
+
     def get_schema(self):
         return self.schema
 
@@ -99,6 +103,37 @@ class PluginInformationHandler(object):
                 if field not in argument_fields:
                     raise ValidationError("%s not in info_json arguments attribute." % field, 'info_file_arugment_%s'
                                           % field)
+            if 'default' in argument_fields and argument_fields['default'] is not None:
+                if not isinstance(argument_fields['default'], (str, int, float, bool)):
+                    raise ValidationError(
+                        "Argument %s default in info_json must be a scalar value." % argument_fields['name'],
+                        'info_file_argument_default'
+                    )
+
+        if 'slurm' in self.info_json and self.info_json['slurm'] is not None:
+            slurm_cfg = self.info_json['slurm']
+            if not isinstance(slurm_cfg, dict):
+                raise ValidationError("slurm in info_json must be a JSON object.", 'info_file_slurm')
+            unknown_fields = set(slurm_cfg.keys()) - self.info_file_slurm_allowed_fields
+            if unknown_fields:
+                raise ValidationError(
+                    "Unknown slurm fields in info_json: %s" % ', '.join(sorted(unknown_fields)),
+                    'info_file_slurm_unknown'
+                )
+            for key, value in slurm_cfg.items():
+                if value is None:
+                    continue
+                if key == 'cores_per_job':
+                    if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+                        raise ValidationError(
+                            "slurm.cores_per_job in info_json must be a positive integer.",
+                            'info_file_slurm_cores_per_job'
+                        )
+                elif not isinstance(value, str):
+                    raise ValidationError(
+                        "slurm.%s in info_json must be a string." % key,
+                        'info_file_slurm_%s' % key
+                    )
 
     def validate_plugin_requirements(self):
         for req_plugin in self.info_json['requires']:
@@ -197,6 +232,8 @@ class PluginInformationHandler(object):
                 argument.position = argument_desc['position']
                 argument.type = argument_desc['type']
                 argument.description = argument_desc['description']
+                default_val = argument_desc.get('default')
+                argument.default_value = str(default_val) if default_val is not None else None
                 arguments.append(argument)
 
         return arguments

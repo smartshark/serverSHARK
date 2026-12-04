@@ -15,7 +15,7 @@ from django.db.models import Q
 
 from smartshark.common import create_substitutions_for_display, order_plugins, append_success_messages_to_req
 from smartshark.datacollection.executionutils import create_jobs_for_execution
-from smartshark.forms import ProjectForm, get_form, set_argument_values, set_argument_execution_values
+from smartshark.forms import ProjectForm, get_form, set_argument_values, set_argument_execution_values, extract_plugin_slurm_params
 from smartshark.models import Plugin, Project, PluginExecution, Job, CommitVerification
 from smartshark.utils import projectUtils
 
@@ -216,12 +216,7 @@ def start_collection(request):
             execution_type = form.cleaned_data.get('execution', None)
             revisions = form.cleaned_data.get('revisions', None)
             repository_url = form.cleaned_data.get('repository_url', None)
-            job_queue = form.cleaned_data.get("queue", None)
-            cores_per_job = form.cleaned_data.get("cores_per_job", None)
-            time_limit = form.cleaned_data.get("time_limit", None)
-            mem = form.cleaned_data.get("mem", None)
-            gres = form.cleaned_data.get("gres", None)
-            constraint = form.cleaned_data.get("constraint", None)
+            interface = PluginManagementInterface.find_correct_plugin_manager()
 
             sorted_plugins = order_plugins(plugins)
 
@@ -238,12 +233,13 @@ def start_collection(request):
                     plugin_execution.revisions = revisions
 
                 # Set SLURM / HPC execution parameters
-                plugin_execution.queue = job_queue
-                plugin_execution.cores_per_job = cores_per_job
-                plugin_execution.time_limit = time_limit
-                plugin_execution.mem = mem
-                plugin_execution.gres = gres
-                plugin_execution.constraint = constraint
+                slurm_params = extract_plugin_slurm_params(form.cleaned_data, plugin, interface)
+                plugin_execution.queue = slurm_params['queue']
+                plugin_execution.cores_per_job = slurm_params['cores_per_job']
+                plugin_execution.time_limit = slurm_params['time_limit']
+                plugin_execution.mem = slurm_params['mem']
+                plugin_execution.gres = slurm_params['gres']
+                plugin_execution.constraint = slurm_params['constraint']
 
                 plugin_execution.save()
                 plugin_executions.append(plugin_execution)

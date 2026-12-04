@@ -51,6 +51,30 @@ def set_argument_execution_values(form_data, plugin_executions):
             exe.save()
 
 
+SLURM_FIELD_SPECS = (
+    ('queue', forms.CharField, 'Job queue (SLURM)'),
+    ('cores_per_job', forms.IntegerField, 'Cores per job (HPC only)'),
+    ('time_limit', forms.CharField, 'Time limit (SLURM)'),
+    ('mem', forms.CharField, 'Memory (SLURM)'),
+    ('gres', forms.CharField, 'GRES (SLURM, e.g. gpu:1)'),
+    ('constraint', forms.CharField, 'Constraint (SLURM)'),
+)
+
+
+def extract_plugin_slurm_params(cleaned_data, plugin, interface):
+    """Extract SLURM parameters for a plugin from form cleaned_data with plugin/connector fallbacks."""
+    defaults = plugin.get_slurm_defaults(interface)
+    params = {}
+    for field_name, _, _ in SLURM_FIELD_SPECS:
+        value = cleaned_data.get('%s_slurm_%s' % (plugin.id, field_name), None)
+        if value is None or value == '':
+            value = defaults[field_name]
+        params[field_name] = value
+    if params['cores_per_job'] is None:
+        params['cores_per_job'] = 1
+    return params
+
+
 def get_form(plugins, post, type, project=None, initial_revisions=None, initial_exec_type=None):
         created_fieldsets = []
         plugin_fields = {}
@@ -59,8 +83,6 @@ def get_form(plugins, post, type, project=None, initial_revisions=None, initial_
 
         # we need to get the correct pluginmanager for this information because that depends on selected queue
         interface = PluginManagementInterface.find_correct_plugin_manager()
-        cores_per_job = interface.default_cores_per_job()
-        queue = interface.default_queue()
 
         added_fields = []
         if type == 'execute':
@@ -83,28 +105,19 @@ def get_form(plugins, post, type, project=None, initial_revisions=None, initial_
                 plugin_fields['repository_url'] = forms.CharField(label='Repository URL', required=True, initial=vcs_url)
                 added_fields.append('repository_url')
 
-            plugin_fields['queue'] = forms.CharField(label='Default job queue', initial=queue, required=False)
-            added_fields.append('queue')
+        if added_fields:
+            created_fieldsets.append(['Basis Configuration', {'fields': added_fields}])
 
-            plugin_fields['cores_per_job'] = forms.IntegerField(label='Cores per job (HPC only)', initial=cores_per_job, required=False)
-            added_fields.append('cores_per_job')
-
-            plugin_fields['time_limit'] = forms.CharField(label='Time limit (SLURM)', initial=interface.default_time_limit(), required=False)
-            added_fields.append('time_limit')
-
-            plugin_fields['mem'] = forms.CharField(label='Memory (SLURM)', initial=interface.default_mem(), required=False)
-            added_fields.append('mem')
-
-            plugin_fields['gres'] = forms.CharField(label='GRES (SLURM, e.g. gpu:1)', initial=interface.default_gres(), required=False)
-            added_fields.append('gres')
-
-            plugin_fields['constraint'] = forms.CharField(label='Constraint (SLURM)', initial=interface.default_constraint(), required=False)
-            added_fields.append('constraint')
-
-        created_fieldsets.append(['Basis Configuration', {'fields': added_fields}])
         # Create lists for the fieldsets and a list for the fields of the form
         for plugin in plugins:
             arguments = []
+            if type == 'execute':
+                slurm_defaults = plugin.get_slurm_defaults(interface)
+                for field_name, field_cls, label in SLURM_FIELD_SPECS:
+                    slurm_id = '%s_slurm_%s' % (plugin.id, field_name)
+                    arguments.append(slurm_id)
+                    plugin_fields[slurm_id] = field_cls(label=label, initial=slurm_defaults[field_name], required=False)
+
             for argument in plugin.argument_set.all().filter(type=type):
                 identifier = '%s_argument_%s' % (plugin.id, argument.id)
                 arguments.append(identifier)
@@ -115,6 +128,9 @@ def get_form(plugins, post, type, project=None, initial_revisions=None, initial_
 
                 if argument.name == 'repository_url':
                     initial = vcs_url
+
+                if initial is None and argument.default_value is not None:
+                    initial = argument.default_value
 
                 plugin_fields[identifier] = forms.CharField(label=argument.name, required=argument.required,
                                                             initial=initial, help_text=argument.description)
