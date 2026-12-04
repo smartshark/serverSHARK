@@ -45,7 +45,7 @@ class JobSubmissionThread(threading.Thread):
 
 class HPCConnector(PluginManagementInterface, BaseConnector):
     """
-    Connector for the HPC cluster of the GWDG.
+    Connector for SLURM-based HPC clusters.
 
     plugins are installed to: root_path/plugins/<plugin_name>_<plugin_version>
     projects are cloned to: root_path/projects/<project_name>
@@ -82,7 +82,7 @@ class HPCConnector(PluginManagementInterface, BaseConnector):
 
     @property
     def identifier(self):
-        return 'GWDG'
+        return 'HPC'
 
     def default_queue(self):
         return self.queue

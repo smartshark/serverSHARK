@@ -64,7 +64,7 @@ LOCALQUEUE = {
     'debug': False,
 }
 
-COLLECTION_CONNECTOR_IDENTIFIER = 'GWDG'
+COLLECTION_CONNECTOR_IDENTIFIER = 'HPC'
 
 # Database
 # https://docs.djangoproject.com/en/1.9/ref/settings/#databases

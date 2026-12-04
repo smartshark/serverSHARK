@@ -54,7 +54,7 @@ spark_hostname: xxx
 spark_port: xxx
 
 # Collection Connector Identifier
-collection_connector: GWDG
+collection_connector: HPC
 
 # HPC Login
 hpc_username: xxx
