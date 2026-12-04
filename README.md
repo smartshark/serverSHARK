@@ -1,5 +1,55 @@
 # serverSHARK
 
+## Container & SLURM Setup (Podman Compose)
+
+1. **Configure ports (optional):** Create `.env` if the default ports (`8000`, `27017`, `6379`) are in use:
+   ```env
+   WEB_PORT=8001
+   MONGO_PORT=27118
+   REDIS_PORT=6380
+   ```
+2. **Create `server/settings.py`:**
+   ```shell
+   cp server/settings_template.py server/settings.py
+   ```
+   Update:
+   - `DATABASES['default']`: Use `django.db.backends.sqlite3` (or your MySQL instance).
+   - `DATABASES['mongodb']`: Set `HOST` and `PORT` to an address reachable from SLURM compute nodes (not `localhost` or `mongodb`).
+   - `HPC`: Set `username`, `host`, `queue`, `root_path`, `log_path`, and SLURM defaults (`sbatch_bin`, `sacct_bin`, `time_limit`, `mem`, `gres`, `constraint`, `chdir`). Leave `ssh_key_path` empty when using Kerberos.
+3. **Start the stack and initialize Django:**
+   ```shell
+   podman compose -f podman-compose.yaml up -d --build
+   podman exec -it servershark python manage.py migrate
+   podman exec -it servershark python manage.py createsuperuser
+   ```
+4. **Authenticate to SLURM:**
+   - **SSH Public Key (recommended for service accounts with key auth):**
+     Store the service account's private key as a Podman secret (or `0400` host file mounted read-only, instead of mounting personal `${HOME}/.ssh` in production):
+     ```shell
+     podman secret create ssh_key /path/to/service_id_ed25519
+     ```
+     Mount it into `web` (e.g. `/run/secrets/ssh_key`) and set `HPC['ssh_key_path'] = '/run/secrets/ssh_key'` in `server/settings.py`. When `ssh_key_path` is set, `ShellHandler` uses `-i <ssh_key_path>` and skips Kerberos ticket checks (no `kinit-renewer` needed).
+   - **Kerberos — Development (manual):**
+     ```shell
+     podman exec -it servershark kinit -f <user>@FIM.UNI-PASSAU.DE
+     ```
+   - **Kerberos — Automated (`kinit-renewer` sidecar):**
+     Create the Podman secret directly from stdin (no file on disk):
+     ```shell
+     read -rs pw && printf '%s\n' "$pw" | podman secret create krb5_password - && unset pw
+     ```
+     Set `KRB5_PRINCIPAL` in `.env` and start with the production override:
+     ```env
+     KRB5_PRINCIPAL=<service_user>@FIM.UNI-PASSAU.DE
+     ```
+     ```shell
+     podman compose -f podman-compose.yaml -f podman-compose.prod.yaml up -d --build
+     ```
+     `kinit-renewer` reads the Podman secret at `/run/secrets/krb5_password` (isolated from `servershark`), renews the TGT via `kinit -R`, and only re-reads the secret when the renewable window expires. To rotate the password, run `podman secret rm krb5_password`, recreate it, and restart `kinit-renewer`.
+5. **Open `/admin`** (e.g. `http://localhost:8001/admin`) to upload/install plugins and start collections.
+
+---
+
 ## local deployment for plugin development / debugging
 A Vagrantfile is provided which installs a Virtualbox VM with the current serverSHARK.
 
@@ -60,6 +110,32 @@ After this the plugin has to be installed and activated. Just select the checkbo
 This sends a message to the worker which then extracts and installs the plugin. After that the plugin can be activated by clicking on its name in the list and checking the activate checkbox.
 
 The plugins have dependencies on each other, e.g., the coastSHARK collects AST node counts but it relies on the vcsSHARK because the vcsSHARK loads all repository information into the database.
+
+### Plugin `info.json` SLURM & Argument Defaults
+
+Plugins can optionally declare default SLURM resources and default argument values in their `info.json`:
+
+- **Optional `"slurm"` object:** Pre-fills per-plugin SLURM fields in the execution form and remote API. Any omitted keys fall back to `HPC` in `server/settings.py`, and all values can be overridden per execution.
+  - `queue` (string, e.g. `"short"` or `"gpu"`)
+  - `cores_per_job` (positive integer, e.g. `2`)
+  - `time_limit` (string, e.g. `"04:00:00"`)
+  - `mem` (string, e.g. `"32G"`)
+  - `gres` (string, e.g. `"gpu:1"`)
+  - `constraint` (string, e.g. `"nvidiagpu&gpumem.24gib"`)
+- **Optional `"default"` on `"arguments"` entries:** Scalar value (`string`, `number`, or `boolean`) used to pre-fill optional execution arguments in the UI form (for example, `"default": "Cloudflare/clef-flash"` on `clef_model`).
+
+Example snippet in `info.json`:
+
+```json
+"slurm": {
+    "queue": "gpu",
+    "cores_per_job": 2,
+    "time_limit": "04:00:00",
+    "mem": "32G",
+    "gres": "gpu:1",
+    "constraint": "nvidiagpu&gpumem.24gib"
+}
+```
 
 
 ### Creating Projects

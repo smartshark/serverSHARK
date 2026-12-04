@@ -1,5 +1,6 @@
 import os
 import re
+import shlex
 import string
 import subprocess
 import threading
@@ -13,7 +14,6 @@ from server.settings import HPC
 from smartshark.utils.connector import BaseConnector
 from smartshark.datacollection.pluginmanagementinterface import PluginManagementInterface
 from smartshark.models import Job
-from smartshark.scp import SCPClient
 from smartshark.shellhandler import ShellHandler
 
 logger = logging.getLogger('hpcconnector')
@@ -72,6 +72,13 @@ class HPCConnector(PluginManagementInterface, BaseConnector):
         self.cores_per_job = HPC['cores_per_job']
         self.local_log_path = HPC['local_log_path']
         self.ssh_key_path = HPC['ssh_key_path']
+        self.sbatch_bin = HPC['sbatch_bin']
+        self.sacct_bin = HPC['sacct_bin']
+        self.time_limit = HPC['time_limit']
+        self.mem = HPC['mem']
+        self.gres = HPC['gres']
+        self.constraint = HPC['constraint']
+        self.chdir = HPC['chdir']
 
     @property
     def identifier(self):
@@ -83,31 +90,49 @@ class HPCConnector(PluginManagementInterface, BaseConnector):
     def default_cores_per_job(self):
         return self.cores_per_job
 
+    def default_time_limit(self):
+        return self.time_limit
+
+    def default_mem(self):
+        return self.mem
+
+    def default_gres(self):
+        return self.gres
+
+    def default_constraint(self):
+        return self.constraint
+
     def generate_bsub_command(self, plugin_command, job, plugin_execution_output_path):
         output_path = os.path.join(plugin_execution_output_path, str(job.id) + '_out.txt')
         error_path = os.path.join(plugin_execution_output_path, str(job.id) + '_err.txt')
 
-        cores_per_job = self.cores_per_job
-        queue = self.queue
+        cores_per_job = job.plugin_execution.cores_per_job or self.cores_per_job
+        queue = job.plugin_execution.queue or self.queue
+        time_limit = job.plugin_execution.time_limit or self.time_limit
+        mem = job.plugin_execution.mem or self.mem
+        gres = job.plugin_execution.gres or self.gres
+        constraint = job.plugin_execution.constraint or self.constraint
 
-        # plugin execution may want to override some settings
-        if job.plugin_execution.cores_per_job:
-            cores_per_job = job.plugin_execution.cores_per_job
-        if job.plugin_execution.queue:
-            queue = job.plugin_execution.queue
+        sbatch_parts = [
+            self.sbatch_bin,
+            f'--cpus-per-task={cores_per_job}',
+            f'--time={shlex.quote(str(time_limit))}',
+            f'--partition={shlex.quote(str(queue))}',
+            f'--output={shlex.quote(output_path)}',
+            f'--error={shlex.quote(error_path)}',
+            f'--nodes={self.hosts_per_job}',
+            f'--job-name={shlex.quote(str(job.id))}',
+        ]
+        if self.chdir:
+            sbatch_parts.append(f'--chdir={shlex.quote(str(self.chdir))}')
+        if mem:
+            sbatch_parts.append(f'--mem={shlex.quote(str(mem))}')
+        if gres:
+            sbatch_parts.append(f'--gres={shlex.quote(str(gres))}')
+        if constraint:
+            sbatch_parts.append(f'--constraint={shlex.quote(str(constraint))}')
 
-        # bsub_command = 'bsub -n %s -W 48:00 -q %s -o %s -e %s -J "%s" ' % (cores_per_job, queue, output_path, error_path, job.id)
-        bsub_command = '/opt/slurm/bin/sbatch -n %s -t 2-00:00:00 -p %s -o %s -e %s -N %s -J "%s" ' % (cores_per_job, queue, output_path, error_path, self.hosts_per_job, job.id)
-
-        # required jobs no longer used
-        # req_jobs = job.requires.all()
-        # if req_jobs:
-        #     bsub_command += "-w '"
-        #     for req_job in req_jobs:
-        #         bsub_command += 'ended("%s") && ' % str(req_job.id)
-
-        #     bsub_command = bsub_command[:-4]
-        #     bsub_command += "' "
+        bsub_command = ' '.join(sbatch_parts) + ' '
 
         command = string.Template(plugin_command).safe_substitute({
             'path': os.path.join(self.project_path, job.plugin_execution.project.name),
@@ -136,7 +161,7 @@ class HPCConnector(PluginManagementInterface, BaseConnector):
 
             jobs = Job.objects.filter(plugin_execution=plugin_execution).all()
             plugin_execution_output_path = os.path.join(self.log_path, str(plugin_execution.id))
-            self.execute_command('mkdir %s' % plugin_execution_output_path, ignore_errors=True)
+            self.execute_command('mkdir -p %s' % plugin_execution_output_path)
 
             for job in jobs:
                 commands.append(self.generate_bsub_command(plugin_command, job, plugin_execution_output_path))
@@ -173,7 +198,7 @@ class HPCConnector(PluginManagementInterface, BaseConnector):
         else:
             # If there is a plugin that needs the repository folder and it is not existent,
             # we need to get it from the gridfs
-            if found_plugin_execution is not None and not os.path.isdir(project_folder.replace('/usr/users/', '/mnt/')):
+            if found_plugin_execution is not None and not os.path.isdir(project_folder):
                 logger.info('local project {} does not exist, fetching project from gridfs'.format(project_folder))
                 repository = VCSSystem.objects.get(url=found_plugin_execution.repository_url).repository_file
 
@@ -221,40 +246,24 @@ class HPCConnector(PluginManagementInterface, BaseConnector):
     def _get_output_log_ssh(self, job):
         with ShellHandler(self.host, self.username, self.password, self.port, self.tunnel_host,
                           self.tunnel_username, self.tunnel_password, self.tunnel_port, self.use_tunnel, 10021, self.ssh_key_path) as handler:
-            sftp_client = handler.get_ssh_client().open_sftp()
             plugin_execution_output_path = os.path.join(self.log_path, str(job.plugin_execution.id))
             try:
-                remote_file = sftp_client.open(os.path.join(plugin_execution_output_path, str(job.id) + '_out.txt'))
+                lines = handler.read_file(os.path.join(plugin_execution_output_path, str(job.id) + '_out.txt'))
             except FileNotFoundError:
                 return ['File Not Found']
 
-            output = []
-            try:
-                for line in remote_file:
-                    output.append(line.strip())
-            finally:
-                remote_file.close()
-
-        return output
+            return [line.strip() for line in lines]
 
     def _get_error_log_ssh(self, job):
         with ShellHandler(self.host, self.username, self.password, self.port, self.tunnel_host,
                           self.tunnel_username, self.tunnel_password, self.tunnel_port, self.use_tunnel, 10022, self.ssh_key_path) as handler:
-            sftp_client = handler.get_ssh_client().open_sftp()
             plugin_execution_output_path = os.path.join(self.log_path, str(job.plugin_execution.id))
             try:
-                remote_file = sftp_client.open(os.path.join(plugin_execution_output_path, str(job.id) + '_err.txt'))
+                lines = handler.read_file(os.path.join(plugin_execution_output_path, str(job.id) + '_err.txt'))
             except FileNotFoundError:
                 return ['File Not Found']
 
-            output = []
-            try:
-                for line in remote_file:
-                    output.append(line.strip())
-            finally:
-                remote_file.close()
-
-        return output
+            return [line.strip() for line in lines]
 
     def get_job_stati(self, jobs):
         """Use slurms sacct to fetch the job status for the given list of jobs.
@@ -267,21 +276,21 @@ class HPCConnector(PluginManagementInterface, BaseConnector):
         # 1. create job id batches
         for start in range(0, len(job_ids), 3000):
             chunk = job_ids[start:start + 3000]
-            command = '/opt/slurm/bin/sacct -S 2019-01-01 --name {} --format="JobName,State"'.format(','.join(chunk))
+            command = f'{self.sacct_bin} --noheader --parsable2 -S 2019-01-01 --name {",".join(chunk)} --format="JobName,State"'
             stdout = self.execute_command(command)
 
             states = {}
-            for line in stdout[1:]:
-                m = list(re.findall(r'\S+', line))  # split on any number of consecutive whitespaces
-                if len(m) == 2:
-                    states[m[0]] = m[1]
+            for line in stdout:
+                parts = line.strip().split('|', 1)
+                if len(parts) == 2:
+                    states[parts[0]] = parts[1]
 
             for jid in chunk:
-                if jid not in states.keys():
+                if jid not in states:
                     results.append('WAIT')
                 elif states[jid].lower() == 'completed':
                     results.append('DONE')
-                elif states[jid].lower() in ['pending', 'running', 'requeued', 'resizing', 'suspended']:
+                elif states[jid].lower() in ['pending', 'running', 'requeued', 'resizing', 'suspended', 'completing', 'configuring', 'stage_out']:
                     results.append('WAIT')
                 else:
                     results.append('EXIT')
@@ -382,10 +391,7 @@ class HPCConnector(PluginManagementInterface, BaseConnector):
     def copy_plugin(self, plugin):
         with ShellHandler(self.host, self.username, self.password, self.port, self.tunnel_host,
                           self.tunnel_username, self.tunnel_password, self.tunnel_port, self.use_tunnel, 10023, self.ssh_key_path) as handler:
-            scp = SCPClient(handler.get_ssh_client().get_transport())
-
-            # Copy plugin
-            scp.put(plugin.get_full_path_to_archive(), remote_path=b'~')
+            handler.put_file(plugin.get_full_path_to_archive(), f'~/{plugin.get_name_of_archive()}')
 
         try:
             self.delete_plugin(plugin)
@@ -393,7 +399,7 @@ class HPCConnector(PluginManagementInterface, BaseConnector):
             pass
 
         # Untar plugin
-        self.execute_command('mkdir %s/%s' % (self.plugin_path, str(plugin)))
+        self.execute_command('mkdir -p %s/%s' % (self.plugin_path, str(plugin)))
         self.execute_command('tar -C %s/%s -xvf %s' % (self.plugin_path, str(plugin), plugin.get_name_of_archive()))
 
         # Delete tar
@@ -402,10 +408,7 @@ class HPCConnector(PluginManagementInterface, BaseConnector):
     def copy_project_tar(self):
         with ShellHandler(self.host, self.username, self.password, self.port, self.tunnel_host,
                           self.tunnel_username, self.tunnel_password, self.tunnel_port, self.use_tunnel, 10023, self.ssh_key_path) as handler:
-            scp = SCPClient(handler.get_ssh_client().get_transport())
-
-            # Copy plugin
-            scp.put('tmp.tar.gz', remote_path=b'~')
+            handler.put_file('tmp.tar.gz', '~/tmp.tar.gz')
 
         # Untar plugin
         self.execute_command('mkdir -p %s' % self.project_path)
@@ -440,18 +443,17 @@ class HPCConnector(PluginManagementInterface, BaseConnector):
 
         with ShellHandler(self.host, self.username, self.password, self.port, self.tunnel_host,
                           self.tunnel_username, self.tunnel_password, self.tunnel_port, self.use_tunnel, 10024, self.ssh_key_path) as handler:
-            (stdout, stderr) = handler.execute(command)
+            (stdout, stderr) = handler.execute(command, check=not ignore_errors)
 
             logger.debug('Output: %s' % ' '.join(stdout))
             logger.debug('ErrorOut: %s' % ' '.join(stderr))
-            if stderr and not ignore_errors:
-                raise Exception('Error in executing command %s! Error: %s.' % (command, ','.join(stderr)))
 
         return stdout
 
     def send_and_execute_file(self, commands, blocking):
         generated_uuid = str(uuid.uuid4())
         path_to_sh_file = os.path.join(os.path.dirname(__file__), 'temp', generated_uuid + '.sh')
+        os.makedirs(os.path.dirname(path_to_sh_file), exist_ok=True)
         path_to_remote_sh_file = os.path.join(self.project_path, generated_uuid + '.sh')
         with open(path_to_sh_file, 'w') as shell_file:
             shell_file.write("#!/bin/sh\n")
@@ -460,11 +462,12 @@ class HPCConnector(PluginManagementInterface, BaseConnector):
                 shell_file.write("%s\n" % line)
             shell_file.write("rm -rf %s\n" % path_to_remote_sh_file)
 
+        self.execute_command('mkdir -p %s' % self.project_path)
+
         # Copy Shell file with jobs to execute
         with ShellHandler(self.host, self.username, self.password, self.port, self.tunnel_host,
                           self.tunnel_username, self.tunnel_password, self.tunnel_port, self.use_tunnel, 10025, self.ssh_key_path) as handler:
-            scp = SCPClient(handler.get_ssh_client().get_transport())
-            scp.put(path_to_sh_file, remote_path=b'%s' % str.encode(path_to_remote_sh_file))
+            handler.put_file(path_to_sh_file, path_to_remote_sh_file)
 
         # Delete local file
         subprocess.run(['rm', '-rf', path_to_sh_file])

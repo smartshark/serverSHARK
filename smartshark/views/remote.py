@@ -13,7 +13,7 @@ from django.views.decorators.csrf import csrf_exempt
 
 from smartshark.common import order_plugins
 from smartshark.datacollection.executionutils import create_jobs_for_execution
-from smartshark.forms import get_form, set_argument_execution_values
+from smartshark.forms import get_form, set_argument_execution_values, extract_plugin_slurm_params
 from smartshark.models import Plugin, Project, PluginExecution, Job, Argument
 
 from smartshark.datacollection.pluginmanagementinterface import PluginManagementInterface
@@ -152,6 +152,7 @@ def start_collection(request):
         execution_type = form.cleaned_data.get('execution', None)
         revisions = form.cleaned_data.get('revisions', None)
         repository_url = form.cleaned_data.get('repository_url', None)
+        interface = PluginManagementInterface.find_correct_plugin_manager()
 
         sorted_plugins = order_plugins(plugins)
 
@@ -168,6 +169,14 @@ def start_collection(request):
                 if plugin.plugin_type == 'rev':
                     plugin_execution.execution_type = execution_type
                     plugin_execution.revisions = revisions
+
+                slurm_params = extract_plugin_slurm_params(form.cleaned_data, plugin, interface)
+                plugin_execution.queue = slurm_params['queue']
+                plugin_execution.cores_per_job = slurm_params['cores_per_job']
+                plugin_execution.time_limit = slurm_params['time_limit']
+                plugin_execution.mem = slurm_params['mem']
+                plugin_execution.gres = slurm_params['gres']
+                plugin_execution.constraint = slurm_params['constraint']
 
                 plugin_execution.save()
                 plugin_executions.append(plugin_execution)

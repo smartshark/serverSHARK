@@ -1,0 +1,33 @@
+services:
+  kinit-renewer:
+    build:
+      context: ./kinit_renewer
+      dockerfile: Containerfile
+    container_name: servershark-kinit-renewer
+    restart: unless-stopped
+    environment:
+      - KRB5_PRINCIPAL=${KRB5_PRINCIPAL:?Set KRB5_PRINCIPAL (e.g. svc_shark@FIM.UNI-PASSAU.DE)}
+      - KRB5_PASSWORD_FILE=/run/secrets/krb5_password
+      - KRB5_RENEW_LIFE=${KRB5_RENEW_LIFE:-7d}
+      - KRB5_RENEW_INTERVAL=${KRB5_RENEW_INTERVAL:-3600}
+      - KRB5CCNAME=FILE:/run/krb5cc/krb5cc
+    volumes:
+      - krb5cc:/run/krb5cc
+    secrets:
+      - krb5_password
+    healthcheck:
+      test: ["CMD", "klist", "-s"]
+      interval: 60s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+  web:
+    depends_on:
+      - mongodb
+      - redis
+      - kinit-renewer
+
+secrets:
+  krb5_password:
+    external: true

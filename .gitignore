@@ -88,3 +88,8 @@ db.sqlite3
 OpenStaticAnalyzer*
 
 .DS_Store
+
+# Local compose overrides
+.env
+krb5_password*
+*.keytab

@@ -3,7 +3,7 @@ services:
     image: mongo:4.4
     container_name: mongodb
     ports:
-      - "27017:27017"
+      - "${MONGO_PORT:-27017}:27017"
     volumes:
       - mongodb_data:/data/db
 
@@ -11,21 +11,25 @@ services:
     build: .
     container_name: servershark
     ports:
-      - "8000:8000"
+      - "${WEB_PORT:-8000}:8000"
     environment:
       - DATABASE_HOST=mongodb
       - DJANGO_SETTINGS_MODULE=server.settings
       - REDIS_URL=redis://redis:6379/0
+      - KRB5CCNAME=FILE:/run/krb5cc/krb5cc
     depends_on:
       - mongodb
       - redis
     volumes:
-      - .:/app                                          
-  
+      - .:/app
+      - krb5cc:/run/krb5cc
+      - ${HOME}/.ssh:/root/.ssh:z
+
   redis:
     image: redis:alpine
     ports:
-      - "6379:6379"
+      - "${REDIS_PORT:-6379}:6379"
 
 volumes:
   mongodb_data:
+  krb5cc:
