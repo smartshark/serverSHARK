@@ -104,7 +104,7 @@ class HPCConnector(PluginManagementInterface, BaseConnector):
     def default_constraint(self):
         return self.constraint
 
-    def generate_bsub_command(self, plugin_command, job, plugin_execution_output_path, revision_override=None):
+    def generate_bsub_command(self, plugin_command, job, plugin_execution_output_path, revision_override=None, extra_sbatch_args=None):
         output_path = os.path.join(plugin_execution_output_path, str(job.id) + '_out.txt')
         error_path = os.path.join(plugin_execution_output_path, str(job.id) + '_err.txt')
 
@@ -133,6 +133,8 @@ class HPCConnector(PluginManagementInterface, BaseConnector):
             sbatch_parts.append(f'--gres={shlex.quote(str(gres))}')
         if constraint:
             sbatch_parts.append(f'--constraint={shlex.quote(str(constraint))}')
+        if extra_sbatch_args:
+            sbatch_parts.extend(extra_sbatch_args)
 
         bsub_command = ' '.join(sbatch_parts) + ' '
 
@@ -194,11 +196,26 @@ class HPCConnector(PluginManagementInterface, BaseConnector):
             if use_batch_files:
                 self._upload_batch_files(jobs, batch_dir)
 
-            for job in jobs:
+            max_concurrent = plugin_execution.plugin.max_concurrent_jobs
+            for idx, job in enumerate(jobs):
                 revision_override = os.path.join(batch_dir, f'{job.id}.txt') if use_batch_files else None
-                commands.append(
-                    self.generate_bsub_command(plugin_command, job, plugin_execution_output_path, revision_override=revision_override)
-                )
+                if max_concurrent and max_concurrent > 0:
+                    lane_var = f'LANE_{plugin_execution.id}_{idx % max_concurrent}'
+                    cmd = self.generate_bsub_command(
+                        plugin_command,
+                        job,
+                        plugin_execution_output_path,
+                        revision_override=revision_override,
+                        extra_sbatch_args=['--parsable', f'${{DEP_{lane_var}}}'],
+                    )
+                    commands.append(
+                        f'if [ -n "${{{lane_var}:-}}" ]; then DEP_{lane_var}="--dependency=afterok:${{{lane_var}}} --kill-on-invalid-dep=yes"; else DEP_{lane_var}=""; fi'
+                    )
+                    commands.append(f'{lane_var}=$({cmd})')
+                else:
+                    commands.append(
+                        self.generate_bsub_command(plugin_command, job, plugin_execution_output_path, revision_override=revision_override)
+                    )
 
         logger.info('Sending and executing bsub script...')
         self.send_and_execute_file(commands, False)

@@ -103,6 +103,8 @@ class Plugin(models.Model):
     default_gres = models.CharField(max_length=64, null=True, blank=True)
     default_constraint = models.CharField(max_length=128, null=True, blank=True)
     batch_size = models.IntegerField(null=True, blank=True)
+    max_concurrent_jobs = models.IntegerField(null=True, blank=True)
+    rev_filter = models.CharField(max_length=128, null=True, blank=True)
 
     class Meta:
         unique_together = ('name', 'version',)
@@ -243,6 +245,8 @@ class Plugin(models.Model):
         self.default_gres = slurm_defaults.get('gres')
         self.default_constraint = slurm_defaults.get('constraint')
         self.batch_size = slurm_defaults.get('batch_size')
+        self.max_concurrent_jobs = slurm_defaults.get('max_concurrent_jobs')
+        self.rev_filter = slurm_defaults.get('rev_filter')
 
         # Save the schema of the plugin in the mongodb
         handler.add_schema(schema_json, self)

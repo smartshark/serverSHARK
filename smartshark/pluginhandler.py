@@ -10,7 +10,7 @@ class PluginInformationHandler(object):
     info_file_created_collection_required_fields = ['name', 'shard_key']
     info_file_requires_required_fields = ['name', 'operator', 'version']
     info_file_argument_required_fields = ['name', 'required', 'position', 'type', 'description']
-    info_file_slurm_allowed_fields = {'queue', 'cores_per_job', 'time_limit', 'mem', 'gres', 'constraint', 'batch_size'}
+    info_file_slurm_allowed_fields = {'queue', 'cores_per_job', 'time_limit', 'mem', 'gres', 'constraint', 'batch_size', 'max_concurrent_jobs', 'rev_filter'}
 
     error_messages = {
         'tar_file': "Invalid tar file.",
@@ -123,7 +123,7 @@ class PluginInformationHandler(object):
             for key, value in slurm_cfg.items():
                 if value is None:
                     continue
-                if key in ('cores_per_job', 'batch_size'):
+                if key in ('cores_per_job', 'batch_size', 'max_concurrent_jobs'):
                     if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
                         raise ValidationError(
                             "slurm.%s in info_json must be a positive integer." % key,
