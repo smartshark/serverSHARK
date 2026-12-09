@@ -99,7 +99,10 @@ def create_jobs_for_execution(project, plugin_executions):
             elif plugin_execution.execution_type == 'new':
                 # Get all jobs that were executed with this plugin on this project
                 jobs = plugin_execution.plugin.get_all_jobs_for_project(plugin_execution.project)
-                job_revision_hashes = [job.revision_hash for job in jobs]
+                job_revision_hashes = set()
+                for job in jobs:
+                    if job.revision_hash:
+                        job_revision_hashes.update(r.strip() for r in job.revision_hash.split(',') if r.strip())
 
                 # Go through all paths: If the revision was already processed by a job, it is not new, so exclude it
                 for revision in all_revisions:
@@ -120,11 +123,20 @@ def create_jobs_for_execution(project, plugin_executions):
                 # close connection because the above may take a long time
                 connections['default'].close()
 
-            # Create command
-            for revision in revisions_to_execute_plugin_on:
-                job = create_job(plugin_execution, req_jobs, revision_hash=revision)
+            batch_size = plugin_execution.plugin.batch_size or 1
+            if batch_size > 1:
+                ordered_revisions = sorted(revisions_to_execute_plugin_on)
+                for i in range(0, len(ordered_revisions), batch_size):
+                    batch = ordered_revisions[i:i + batch_size]
+                    job = create_job(plugin_execution, req_jobs, revision_hash=','.join(batch))
+                    jobs_temp[plugin_execution.plugin.id].append(job)
+                    ret_jobs.append(job)
+            else:
+                # Create command
+                for revision in revisions_to_execute_plugin_on:
+                    job = create_job(plugin_execution, req_jobs, revision_hash=revision)
 
-                jobs_temp[plugin_execution.plugin.id].append(job)
-                ret_jobs.append(job)
+                    jobs_temp[plugin_execution.plugin.id].append(job)
+                    ret_jobs.append(job)
 
     return ret_jobs
