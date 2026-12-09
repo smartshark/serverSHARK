@@ -420,11 +420,20 @@ class Job(models.Model):
     revision_hash = models.TextField(blank=True, null=True, default=None)
     requires = models.ManyToManyField("self", blank=True, symmetrical=False)
 
+    def display_revision_hash(self):
+        if not self.revision_hash:
+            return ''
+        if ',' in self.revision_hash:
+            hashes = [h.strip() for h in self.revision_hash.split(',') if h.strip()]
+            return '%d commits (%s..%s)' % (len(hashes), hashes[0][:8], hashes[-1][:8])
+        return self.revision_hash
+    display_revision_hash.short_description = 'Revision hash'
+
     def __str__(self):
         return "job_id: %s, plugin: %s, project: %s, status: %s, hash: %s" % (self.job_id,
                                                                               str(self.plugin_execution.plugin),
                                                                               self.plugin_execution.project.name,
-                                                                              self.status, self.revision_hash)
+                                                                              self.status, self.display_revision_hash())
 
 
 class MongoRole(models.Model):

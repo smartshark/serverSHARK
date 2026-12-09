@@ -90,7 +90,7 @@
                 <tr>
                     <td>{{ job.id }}</td>
                     <td>{{ job.status }}</td>
-                    <td>{{ job.revision_hash }}</td>
+                    <td>{{ job.display_revision_hash }}</td>
                     <td>
                         <a class="btn btn-info" href="{% url 'job_output' id=job.id type='output'%}">Show Output</a>
                         <a class="btn btn-info" href="{% url 'job_output' id=job.id type='error'%}">Show Errors</a>
