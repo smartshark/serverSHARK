@@ -178,9 +178,12 @@ class MongoHandler(object):
             except:
                 pass
 
-    def get_revisions_for_url(self, vcs_system_url):
+    def get_revisions_for_url(self, vcs_system_url, label_filter=None):
         vs = self.client.get_database(self.database).get_collection('vcs_system').find_one({'url': vcs_system_url})
-        return self.client.get_database(self.database).get_collection('commit').find({'vcs_system_ids': vs['_id']}, {'revision_hash': 1})
+        query = {'vcs_system_ids': vs['_id']}
+        if label_filter:
+            query['labels.%s' % label_filter] = True
+        return self.client.get_database(self.database).get_collection('commit').find(query, {'revision_hash': 1})
 
     def get_vcs_url_for_project_id(self, mongo_id):
         url = None

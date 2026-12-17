@@ -8,6 +8,7 @@ import tempfile
 import threading
 import uuid
 import logging
+from datetime import timedelta
 
 from pycoshark.mongomodels import VCSSystem
 
@@ -104,7 +105,7 @@ class HPCConnector(PluginManagementInterface, BaseConnector):
     def default_constraint(self):
         return self.constraint
 
-    def generate_bsub_command(self, plugin_command, job, plugin_execution_output_path, revision_override=None):
+    def generate_bsub_command(self, plugin_command, job, plugin_execution_output_path, revision_override=None, extra_sbatch_args=None):
         output_path = os.path.join(plugin_execution_output_path, str(job.id) + '_out.txt')
         error_path = os.path.join(plugin_execution_output_path, str(job.id) + '_err.txt')
 
@@ -133,6 +134,8 @@ class HPCConnector(PluginManagementInterface, BaseConnector):
             sbatch_parts.append(f'--gres={shlex.quote(str(gres))}')
         if constraint:
             sbatch_parts.append(f'--constraint={shlex.quote(str(constraint))}')
+        if extra_sbatch_args:
+            sbatch_parts.extend(extra_sbatch_args)
 
         bsub_command = ' '.join(sbatch_parts) + ' '
 
@@ -154,6 +157,32 @@ class HPCConnector(PluginManagementInterface, BaseConnector):
         if job.plugin_execution.plugin.batch_size and job.plugin_execution.plugin.batch_size > 1:
             revision_override = os.path.join(plugin_execution_output_path, 'batches', f'{job.id}.txt')
         return self.generate_bsub_command(plugin_command, job, plugin_execution_output_path, revision_override=revision_override)
+
+    def _generate_chained_command(self, plugin_command, job, plugin_execution_output_path, revision_override):
+        """
+        Generate the submission of a job that starts after all queued and running jobs of the same chain have ended,
+        successfully or not.
+
+        The chain is stored in the comment of the SLURM job. The lock prevents that two submissions at the same time
+        miss each other's job. Nothing is submitted if the queue cannot be read.
+        """
+        comment = 'job_chain=%s' % job.plugin_execution.job_chain
+        sbatch_command = self.generate_bsub_command(
+            plugin_command,
+            job,
+            plugin_execution_output_path,
+            revision_override=revision_override,
+            extra_sbatch_args=[f'--comment={shlex.quote(comment)}', '${EARLIER:+--dependency=afterany$EARLIER}'],
+        )
+        squeue_bin = os.path.join(os.path.dirname(self.sbatch_bin), 'squeue')
+        return '\n'.join([
+            '(',
+            'flock 9 || exit 1',
+            f"QUEUED=$({squeue_bin} --noheader --me --format='%i %k') || exit 1",
+            f"""EARLIER=$(echo "$QUEUED" | awk -v chain={shlex.quote(comment)} '$2 == chain {{printf ":%s", $1}}')""",
+            sbatch_command,
+            ') 9>%s' % shlex.quote(os.path.join(self.project_path, '.job_chain.lock')),
+        ])
 
     def _upload_batch_files(self, jobs, batch_dir):
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -194,11 +223,29 @@ class HPCConnector(PluginManagementInterface, BaseConnector):
             if use_batch_files:
                 self._upload_batch_files(jobs, batch_dir)
 
-            for job in jobs:
+            max_concurrent = plugin_execution.plugin.max_concurrent_jobs
+            for idx, job in enumerate(jobs):
                 revision_override = os.path.join(batch_dir, f'{job.id}.txt') if use_batch_files else None
-                commands.append(
-                    self.generate_bsub_command(plugin_command, job, plugin_execution_output_path, revision_override=revision_override)
-                )
+                if plugin_execution.job_chain:
+                    commands.append(self._generate_chained_command(
+                        plugin_command, job, plugin_execution_output_path, revision_override))
+                elif max_concurrent and max_concurrent > 0:
+                    lane_var = f'LANE_{plugin_execution.id}_{idx % max_concurrent}'
+                    cmd = self.generate_bsub_command(
+                        plugin_command,
+                        job,
+                        plugin_execution_output_path,
+                        revision_override=revision_override,
+                        extra_sbatch_args=['--parsable', f'${{DEP_{lane_var}}}'],
+                    )
+                    commands.append(
+                        f'if [ -n "${{{lane_var}:-}}" ]; then DEP_{lane_var}="--dependency=afterok:${{{lane_var}}} --kill-on-invalid-dep=yes"; else DEP_{lane_var}=""; fi'
+                    )
+                    commands.append(f'{lane_var}=$({cmd})')
+                else:
+                    commands.append(
+                        self.generate_bsub_command(plugin_command, job, plugin_execution_output_path, revision_override=revision_override)
+                    )
 
         logger.info('Sending and executing bsub script...')
         self.send_and_execute_file(commands, False)
@@ -304,13 +351,16 @@ class HPCConnector(PluginManagementInterface, BaseConnector):
 
         possible formats and job states: https://slurm.schedmd.com/sacct.html
         """
-        results = []
-        job_ids = [str(job.id) for job in jobs]
+        if not jobs:
+            return []
 
+        results = []
         # 1. create job id batches
-        for start in range(0, len(job_ids), 3000):
-            chunk = job_ids[start:start + 3000]
-            command = f'{self.sacct_bin} --noheader --parsable2 -S 2019-01-01 --name {",".join(chunk)} --format="JobName,State"'
+        for start in range(0, len(jobs), 3000):
+            batch = jobs[start:start + 3000]
+            chunk = [str(job.id) for job in batch]
+            start_time = min(job.plugin_execution.submitted_at for job in batch) - timedelta(minutes=5)
+            command = f'{self.sacct_bin} --noheader --parsable2 -S {start_time:%Y-%m-%dT%H:%M:%S} --name {",".join(chunk)} --format="JobName,State"'
             stdout = self.execute_command(command)
 
             states = {}

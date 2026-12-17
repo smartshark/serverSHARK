@@ -1,6 +1,9 @@
 # 3.1.0
 - add `slurm.batch_size` support for `rev` plugins (`Plugin.batch_size`, `Job.revision_hash` `TextField`, migration `0043`)
 - upload per-batch revision files to `/shared/$USER` in `HPCConnector` and pass file paths to SLURM jobs
+- add `slurm.max_concurrent_jobs` and `slurm.rev_filter` for plugins (migration `0044`)
+- add optional job chains per execution (`PluginExecution.job_chain`, migration `0045`): jobs with the same chain name run one after another
+- query job states from SLURM only since the submission of the jobs
 
 # 3.0.0
 - modernize SLURM support in HPCConnector (configurable binaries, --cpus-per-task, --mem, --gres, --constraint, --time, --chdir, sacct --parsable2)

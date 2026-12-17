@@ -240,6 +240,7 @@ def start_collection(request):
                 plugin_execution.mem = slurm_params['mem']
                 plugin_execution.gres = slurm_params['gres']
                 plugin_execution.constraint = slurm_params['constraint']
+                plugin_execution.job_chain = slurm_params['job_chain']
 
                 plugin_execution.save()
                 plugin_executions.append(plugin_execution)

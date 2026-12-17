@@ -29,7 +29,8 @@ def get_revisions_for_failed_plugins(plugins, project):
 def get_all_revisions(plugin_execution):
     """Return all revisions that are stored in the mongodb for this url."""
     revisions = set()
-    for rev in handler.get_revisions_for_url(plugin_execution.repository_url):
+    label_filter = plugin_execution.plugin.rev_filter
+    for rev in handler.get_revisions_for_url(plugin_execution.repository_url, label_filter=label_filter):
         revisions.add(rev['revision_hash'])
     return revisions
 
