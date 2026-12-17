@@ -8,6 +8,7 @@ import tempfile
 import threading
 import uuid
 import logging
+from datetime import timedelta
 
 from pycoshark.mongomodels import VCSSystem
 
@@ -350,13 +351,16 @@ class HPCConnector(PluginManagementInterface, BaseConnector):
 
         possible formats and job states: https://slurm.schedmd.com/sacct.html
         """
-        results = []
-        job_ids = [str(job.id) for job in jobs]
+        if not jobs:
+            return []
 
+        results = []
         # 1. create job id batches
-        for start in range(0, len(job_ids), 3000):
-            chunk = job_ids[start:start + 3000]
-            command = f'{self.sacct_bin} --noheader --parsable2 -S 2019-01-01 --name {",".join(chunk)} --format="JobName,State"'
+        for start in range(0, len(jobs), 3000):
+            batch = jobs[start:start + 3000]
+            chunk = [str(job.id) for job in batch]
+            start_time = min(job.plugin_execution.submitted_at for job in batch) - timedelta(minutes=5)
+            command = f'{self.sacct_bin} --noheader --parsable2 -S {start_time:%Y-%m-%dT%H:%M:%S} --name {",".join(chunk)} --format="JobName,State"'
             stdout = self.execute_command(command)
 
             states = {}
