@@ -221,6 +221,7 @@ class Plugin(models.Model):
             'mem': self.default_mem if self.default_mem not in (None, '') else interface.default_mem(),
             'gres': self.default_gres if self.default_gres not in (None, '') else interface.default_gres(),
             'constraint': self.default_constraint if self.default_constraint not in (None, '') else interface.default_constraint(),
+            'job_chain': None,
         }
 
     def load_from_json(self, archive):
@@ -333,6 +334,7 @@ class PluginExecution(models.Model):
     mem = models.CharField(max_length=32, null=True, blank=True)
     gres = models.CharField(max_length=64, null=True, blank=True)
     constraint = models.CharField(max_length=128, null=True, blank=True)
+    job_chain = models.CharField(max_length=64, null=True, blank=True)
     status = models.CharField(max_length=8, choices=STATUS_CHOICES, default='WAIT')
 
     submitted_at = models.DateTimeField(auto_now_add=True)

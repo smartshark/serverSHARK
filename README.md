@@ -154,6 +154,9 @@ In case of the vcsSHARK you need to support the Git URL of the project. After th
 
 This creates a message to the worker process which then executes the plugin, you can see the state of the execution via the Plugin Executions button in the project list.
 
+With SLURM, the optional field "Job chain" limits how many jobs run at the same time: jobs with the same chain name run one after another, also if they belong to different projects or plugins.
+For example, use one chain per API token to collect the issues of many projects without sharing the rate limit of a token.
+The next job starts as soon as the previous one has ended, even if it failed. `max_concurrent_jobs` of the plugin is not used for executions with a job chain.
 
 ### Plugin Order
 

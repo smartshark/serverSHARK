@@ -51,6 +51,13 @@ def set_argument_execution_values(form_data, plugin_executions):
             exe.save()
 
 
+class JobChainField(forms.RegexField):
+    """Name of a job chain, which is used in the submission script and in the comment of the SLURM job."""
+    def __init__(self, **kwargs):
+        super(JobChainField, self).__init__(regex=r'^[A-Za-z0-9._-]+$', max_length=64, error_messages={
+            'invalid': 'Only letters, digits, ".", "_" and "-" are allowed.'}, **kwargs)
+
+
 SLURM_FIELD_SPECS = (
     ('queue', forms.CharField, 'Job queue (SLURM)'),
     ('cores_per_job', forms.IntegerField, 'Cores per job (HPC only)'),
@@ -58,6 +65,7 @@ SLURM_FIELD_SPECS = (
     ('mem', forms.CharField, 'Memory (SLURM)'),
     ('gres', forms.CharField, 'GRES (SLURM, e.g. gpu:1)'),
     ('constraint', forms.CharField, 'Constraint (SLURM)'),
+    ('job_chain', JobChainField, 'Job chain (SLURM, jobs with the same name run one after another)'),
 )
 
 

@@ -157,6 +157,32 @@ class HPCConnector(PluginManagementInterface, BaseConnector):
             revision_override = os.path.join(plugin_execution_output_path, 'batches', f'{job.id}.txt')
         return self.generate_bsub_command(plugin_command, job, plugin_execution_output_path, revision_override=revision_override)
 
+    def _generate_chained_command(self, plugin_command, job, plugin_execution_output_path, revision_override):
+        """
+        Generate the submission of a job that starts after all queued and running jobs of the same chain have ended,
+        successfully or not.
+
+        The chain is stored in the comment of the SLURM job. The lock prevents that two submissions at the same time
+        miss each other's job. Nothing is submitted if the queue cannot be read.
+        """
+        comment = 'job_chain=%s' % job.plugin_execution.job_chain
+        sbatch_command = self.generate_bsub_command(
+            plugin_command,
+            job,
+            plugin_execution_output_path,
+            revision_override=revision_override,
+            extra_sbatch_args=[f'--comment={shlex.quote(comment)}', '${EARLIER:+--dependency=afterany$EARLIER}'],
+        )
+        squeue_bin = os.path.join(os.path.dirname(self.sbatch_bin), 'squeue')
+        return '\n'.join([
+            '(',
+            'flock 9 || exit 1',
+            f"QUEUED=$({squeue_bin} --noheader --me --format='%i %k') || exit 1",
+            f"""EARLIER=$(echo "$QUEUED" | awk -v chain={shlex.quote(comment)} '$2 == chain {{printf ":%s", $1}}')""",
+            sbatch_command,
+            ') 9>%s' % shlex.quote(os.path.join(self.project_path, '.job_chain.lock')),
+        ])
+
     def _upload_batch_files(self, jobs, batch_dir):
         with tempfile.TemporaryDirectory() as tmpdir:
             tar_path = os.path.join(tmpdir, 'batches.tar.gz')
@@ -199,7 +225,10 @@ class HPCConnector(PluginManagementInterface, BaseConnector):
             max_concurrent = plugin_execution.plugin.max_concurrent_jobs
             for idx, job in enumerate(jobs):
                 revision_override = os.path.join(batch_dir, f'{job.id}.txt') if use_batch_files else None
-                if max_concurrent and max_concurrent > 0:
+                if plugin_execution.job_chain:
+                    commands.append(self._generate_chained_command(
+                        plugin_command, job, plugin_execution_output_path, revision_override))
+                elif max_concurrent and max_concurrent > 0:
                     lane_var = f'LANE_{plugin_execution.id}_{idx % max_concurrent}'
                     cmd = self.generate_bsub_command(
                         plugin_command,
