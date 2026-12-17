@@ -3,6 +3,8 @@ import re
 import shlex
 import string
 import subprocess
+import tarfile
+import tempfile
 import threading
 import uuid
 import logging
@@ -102,7 +104,7 @@ class HPCConnector(PluginManagementInterface, BaseConnector):
     def default_constraint(self):
         return self.constraint
 
-    def generate_bsub_command(self, plugin_command, job, plugin_execution_output_path):
+    def generate_bsub_command(self, plugin_command, job, plugin_execution_output_path, revision_override=None):
         output_path = os.path.join(plugin_execution_output_path, str(job.id) + '_out.txt')
         error_path = os.path.join(plugin_execution_output_path, str(job.id) + '_err.txt')
 
@@ -134,9 +136,10 @@ class HPCConnector(PluginManagementInterface, BaseConnector):
 
         bsub_command = ' '.join(sbatch_parts) + ' '
 
+        revision = revision_override if revision_override is not None else job.revision_hash
         command = string.Template(plugin_command).safe_substitute({
             'path': os.path.join(self.project_path, job.plugin_execution.project.name),
-            'revision': job.revision_hash
+            'revision': revision
         })
 
         full_cmd = "%s%s" % (bsub_command, command)
@@ -147,7 +150,30 @@ class HPCConnector(PluginManagementInterface, BaseConnector):
     def get_sent_bash_command(self, job):
         plugin_command = self._generate_plugin_execution_command(self.plugin_path, job.plugin_execution)
         plugin_execution_output_path = os.path.join(self.log_path, str(job.plugin_execution.id))
-        return self.generate_bsub_command(plugin_command, job, plugin_execution_output_path)
+        revision_override = None
+        if job.plugin_execution.plugin.batch_size and job.plugin_execution.plugin.batch_size > 1:
+            revision_override = os.path.join(plugin_execution_output_path, 'batches', f'{job.id}.txt')
+        return self.generate_bsub_command(plugin_command, job, plugin_execution_output_path, revision_override=revision_override)
+
+    def _upload_batch_files(self, jobs, batch_dir):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tar_path = os.path.join(tmpdir, 'batches.tar.gz')
+            with tarfile.open(tar_path, 'w:gz') as tar:
+                for job in jobs:
+                    revisions = [r.strip() for r in (job.revision_hash or '').split(',') if r.strip()]
+                    batch_file = os.path.join(tmpdir, f'{job.id}.txt')
+                    with open(batch_file, 'w') as handle:
+                        handle.write('\n'.join(revisions) + '\n')
+                    tar.add(batch_file, arcname=f'{job.id}.txt')
+
+            remote_tar = os.path.join(batch_dir, 'batches.tar.gz')
+            self.execute_command('mkdir -p %s' % shlex.quote(batch_dir))
+            with ShellHandler(self.host, self.username, self.password, self.port, self.tunnel_host,
+                              self.tunnel_username, self.tunnel_password, self.tunnel_port, self.use_tunnel, 10023, self.ssh_key_path) as handler:
+                handler.put_file(tar_path, remote_tar)
+            self.execute_command(
+                'tar -xzf %s -C %s && rm -f %s' % (shlex.quote(remote_tar), shlex.quote(batch_dir), shlex.quote(remote_tar))
+            )
 
     def execute_plugins(self, project, plugin_executions):
         # Prepare project (clone / pull)
@@ -159,12 +185,20 @@ class HPCConnector(PluginManagementInterface, BaseConnector):
         for plugin_execution in plugin_executions:
             plugin_command = self._generate_plugin_execution_command(self.plugin_path, plugin_execution)
 
-            jobs = Job.objects.filter(plugin_execution=plugin_execution).all()
+            jobs = list(Job.objects.filter(plugin_execution=plugin_execution).all())
             plugin_execution_output_path = os.path.join(self.log_path, str(plugin_execution.id))
             self.execute_command('mkdir -p %s' % plugin_execution_output_path)
 
+            use_batch_files = bool(plugin_execution.plugin.batch_size and plugin_execution.plugin.batch_size > 1 and jobs)
+            batch_dir = os.path.join(plugin_execution_output_path, 'batches')
+            if use_batch_files:
+                self._upload_batch_files(jobs, batch_dir)
+
             for job in jobs:
-                commands.append(self.generate_bsub_command(plugin_command, job, plugin_execution_output_path))
+                revision_override = os.path.join(batch_dir, f'{job.id}.txt') if use_batch_files else None
+                commands.append(
+                    self.generate_bsub_command(plugin_command, job, plugin_execution_output_path, revision_override=revision_override)
+                )
 
         logger.info('Sending and executing bsub script...')
         self.send_and_execute_file(commands, False)

@@ -102,6 +102,7 @@ class Plugin(models.Model):
     default_mem = models.CharField(max_length=32, null=True, blank=True)
     default_gres = models.CharField(max_length=64, null=True, blank=True)
     default_constraint = models.CharField(max_length=128, null=True, blank=True)
+    batch_size = models.IntegerField(null=True, blank=True)
 
     class Meta:
         unique_together = ('name', 'version',)
@@ -155,8 +156,12 @@ class Plugin(models.Model):
             exit_jobs_revisions = plugin_execution.job_set.all().filter(status='EXIT').order_by('revision_hash')\
                 .values_list('revision_hash', flat=True).distinct()
 
-            exit_job_set = exit_job_set | set(exit_jobs_revisions)
-            done_job_set = done_job_set | set(done_jobs_revisions)
+            for rev in done_jobs_revisions:
+                if rev:
+                    done_job_set.update(r.strip() for r in rev.split(',') if r.strip())
+            for rev in exit_jobs_revisions:
+                if rev:
+                    exit_job_set.update(r.strip() for r in rev.split(',') if r.strip())
 
         # For each plugin execution get all error jobs. If this job is also in done_jobs then ignore it
         difference_set = exit_job_set - done_job_set
@@ -237,6 +242,7 @@ class Plugin(models.Model):
         self.default_mem = slurm_defaults.get('mem')
         self.default_gres = slurm_defaults.get('gres')
         self.default_constraint = slurm_defaults.get('constraint')
+        self.batch_size = slurm_defaults.get('batch_size')
 
         # Save the schema of the plugin in the mongodb
         handler.add_schema(schema_json, self)
@@ -411,14 +417,23 @@ class Job(models.Model):
     job_id = models.IntegerField(blank=True, null=True)
     plugin_execution = models.ForeignKey(PluginExecution)
     status = models.CharField(max_length=8, choices=STATUS_CHOICES, default='WAIT')
-    revision_hash = models.CharField(max_length=100, blank=True, null=True, default=None)
+    revision_hash = models.TextField(blank=True, null=True, default=None)
     requires = models.ManyToManyField("self", blank=True, symmetrical=False)
+
+    def display_revision_hash(self):
+        if not self.revision_hash:
+            return ''
+        if ',' in self.revision_hash:
+            hashes = [h.strip() for h in self.revision_hash.split(',') if h.strip()]
+            return '%d commits (%s..%s)' % (len(hashes), hashes[0][:8], hashes[-1][:8])
+        return self.revision_hash
+    display_revision_hash.short_description = 'Revision hash'
 
     def __str__(self):
         return "job_id: %s, plugin: %s, project: %s, status: %s, hash: %s" % (self.job_id,
                                                                               str(self.plugin_execution.plugin),
                                                                               self.plugin_execution.project.name,
-                                                                              self.status, self.revision_hash)
+                                                                              self.status, self.display_revision_hash())
 
 
 class MongoRole(models.Model):
